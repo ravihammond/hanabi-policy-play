@@ -59,7 +59,14 @@ async def run_game(api: GameAPI, table: Table, processes: dict, timeout: float) 
 async def check_team(table: Table, processes: dict, name: str, timeout: float) -> None:
     """Exercise one decision per policy without running Docker."""
     # Replay the opening in order so every adapter sees its complete history.
-    for seat in range(max(processes) + 1):
+    last_policy = max(processes)
+    for seat in range(last_policy + 1):
+        # Only the fourth bot can still be waiting after three failed plays.
+        if table.strikes == 3:
+            raise RuntimeError(
+                f"Check ended after three strikes before seat {last_policy} acted. "
+                "Try another seed."
+            )
         legal = table.available()
         move = await observe(processes, table, legal, timeout)
         if move is None:

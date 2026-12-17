@@ -90,7 +90,7 @@ timeout = 120
 
 The launcher uses `configs/play.local.toml` automatically when present, so `--config configs/play.local.toml` is optional. It reads one file and never merges settings. Use a separate name for each policy. Set `players` at the top of the file to the supported count. Set `policy` and `seed` there too. Check that the machine can load one copy of the checkpoint per policy seat.
 
-Run these commands at the selected count. The check exercises each bot once and simulates a human rank clue if needed. `--human-seat 0` lets me open. Seat 1 puts a bot first. Omit the flag for seeded seating.
+Run these commands at the selected count. The check exercises each bot once and simulates a human rank clue if needed. If three strikes end the check early, retry with a different seed. `--human-seat 0` lets me open. Seat 1 puts a bot first. Omit the flag for seeded seating.
 
 ```sh
 uv run hanabi-live --policy trained --check --seed 6 --human-seat 0

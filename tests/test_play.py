@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from hanabi_live.cli import run_game
+from hanabi_live.cli import check_team, run_game
 from hanabi_live.config import ROOT, settings
 from hanabi_live.control_api import GameAPI
 from hanabi_live.layout import make_layout
@@ -18,6 +18,26 @@ from hanabi_live.policy import observe, policy_process, policy_team, query
 
 class ProtocolTests(unittest.IsolatedAsyncioTestCase):
     """Check stateful adapters with the same pipes used for live play."""
+
+    async def test_check_stops_at_three_strikes(self):
+        """Stop before any adapter sees an impossible turn after game over."""
+        # On seed zero the first three bots all misplay their oldest card.
+        # The human would act next, leaving seat four without a decision.
+        table = Table(*make_layout(0, 5))
+        program = """
+import json, sys
+for line in sys.stdin:
+    view = json.loads(line)
+    assert view["strikes"] < 3
+    action = 4 if view["legal_actions"] else None
+    print(json.dumps({"action": action}), flush=True)
+"""
+        async with policy_team(
+            table.seats, [sys.executable, "-c", program], Path.cwd()
+        ) as team:
+            with self.assertRaisesRegex(RuntimeError, "three strikes.*seat 4.*seed"):
+                await check_team(table, team, "oldest", 5)
+        self.assertEqual((table.turn, table.strikes), (3, 3))
 
     async def test_demo_command(self):
         """A stateful process receives both players' turns, including the first."""
