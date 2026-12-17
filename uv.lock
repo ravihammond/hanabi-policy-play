@@ -4,8 +4,8 @@ requires-python = "==3.11.*"
 
 [[package]]
 name = "hanabi-policy-play"
-version = "0.1.0"
-source = { virtual = "." }
+version = "0.2.0"
+source = { editable = "." }
 dependencies = [
     { name = "jax" },
     { name = "jaxlib" },

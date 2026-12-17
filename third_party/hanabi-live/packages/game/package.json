@@ -1,0 +1,44 @@
+{
+  "name": "@hanabi-live/game",
+  "version": "0.0.8",
+  "description": "Functions for computing game states of Hanabi.",
+  "keywords": [],
+  "homepage": "https://github.com/Hanabi-Live/hanabi-live",
+  "bugs": {
+    "url": "https://github.com/Hanabi-Live/hanabi-live/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hanabi-Live/hanabi-live.git"
+  },
+  "license": "GPL-3.0",
+  "author": "Zamiell",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "LICENSE",
+    "package.json",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc --project ./tsconfig.npm.json",
+    "docs": "npx typedoc ./src/index.ts",
+    "lint": "bash ./lint.sh",
+    "publish": "isaacscript publish"
+  },
+  "dependencies": {
+    "complete-common": "2.22.1",
+    "immer": "11.1.4",
+    "tslib": "2.8.1",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@jest/globals": "30.3.0",
+    "jsonc-parser": "3.3.1",
+    "ts-jest": "29.4.9",
+    "typedoc": "0.28.18"
+  }
+}

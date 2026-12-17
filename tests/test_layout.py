@@ -2,7 +2,7 @@
 
 import unittest
 
-from layout import make_layout
+from hanabi_live.layout import make_layout
 
 
 class LayoutTest(unittest.TestCase):
@@ -23,12 +23,14 @@ class LayoutTest(unittest.TestCase):
 
     def test_largest_seed(self):
         """Keep the high bit and test the opposite seat assignment."""
+        # The last valid seed must keep the human in the opening seat.
         deck, seats = make_layout(2**32 - 1)
         self.assertEqual(seats, [0, 1])
         self.assertEqual(deck[0], {"color": 2, "rank": 1})
 
     def test_invalid_seeds(self):
         """Reject values that would silently alias a valid seed."""
+        # Booleans are integers in Python but are not valid game seeds.
         for seed in (-1, 2**32, True, 1.5, "1"):
             with self.subTest(seed=seed), self.assertRaises(ValueError):
                 make_layout(seed)

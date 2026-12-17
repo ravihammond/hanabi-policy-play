@@ -1,32 +1,32 @@
 # Hanabi Policy Play
 
-Play one local, two-player game of [Hanabi Live](https://github.com/Hanabi-Live/hanabi-live) with a policy as your teammate. You play in the browser. The included demo uses simple rules, so your first game needs no checkpoint or account.
+Play a two-player game of [Hanabi Live](https://github.com/Hanabi-Live/hanabi-live) in your browser with a local policy as your teammate. The included demo plays by simple rules. You can start without an account or a trained model.
 
-## Play a game
+## Start a game
 
-Install [Git](https://git-scm.com/downloads), [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Docker with Compose v2 or later](https://docs.docker.com/compose/install/). Start Docker. Run these commands in a shell.
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Docker with Compose v2 or later](https://docs.docker.com/compose/install/). Start Docker.
+2. [Download and extract the ZIP](https://github.com/ravihammond/hanabi-policy-play/archive/refs/heads/main.zip) or clone [this repository](https://github.com/ravihammond/hanabi-policy-play). The ZIP works without Git.
+3. Open a terminal in the folder containing `pyproject.toml` and run the following command. The first launch needs internet access to download dependencies and can take several minutes.
 
 ```sh
-git clone https://github.com/ravihammond/hanabi-policy-play.git
-cd hanabi-policy-play
-uv run play.py
+uv run hanabi-live
 ```
 
-Open the printed **private localhost link** in your browser and leave the command running. The first build downloads and compiles the game. You can play, discard or give a clue using the normal game controls. The launcher prints the final score and removes the game's containers. Press **Ctrl+C** to stop early. Run the command again for another game.
+**Open the private localhost link printed in the terminal.** The browser does not open automatically. Keep the command running while you play. You can use the same link to rejoin. The launcher prints the final score and stops the game containers when the game ends. Press **Ctrl+C** to stop early.
 
-| Command | What happens |
+The default game uses the demo policy and seed 6. You go first. Run the command again for the same deal, or change the seed.
+
+| Command | Result |
 | --- | --- |
-| `uv run play.py --check` | Test a policy decision without Docker |
-| `uv run play.py --seed 6` | You take the first turn |
-| `uv run play.py --seed 0` | The policy takes the first turn |
+| `uv run hanabi-live --seed 0` | Play a deal where the policy goes first |
+| `uv run hanabi-live --check` | Check one policy decision without starting Docker |
+| `uv run hanabi-live --config configs/play.toml` | Use the supplied defaults even if a local config exists |
 
-The game uses No Variant, five cards per player and eight starting clue tokens. Each unsigned 32-bit seed fixes the deck and seats through [JAX](https://github.com/jax-ml/jax) in [layout.py](layout.py). Policy randomness is independent. The server applies the rules and reports the score, including zero on three strikes.
+## Play with your own model
 
-## Play with your model
+Give [the setup prompt](guides/play-with-your-policy.md) to a coding agent in your model project. It explains how to connect your evaluation code using the [policy protocol](guides/play-with-your-policy.md#policy-protocol). See [the demo policy](src/hanabi_live/demo.py) for a working example.
 
-Give [the setup prompt](guides/play-with-your-policy.md) to a coding agent in your model repository. Alternatively, use [demo.py](demo.py) as a working example of the [policy protocol](guides/play-with-your-policy.md#policy-protocol).
-
-Copy [play.toml](play.toml) to `play.local.toml`. Add one block per model. Replace the paths and arguments with your own. Only run commands you trust.
+If you have no local config yet, copy [`configs/play.toml`](configs/play.toml) to `configs/play.local.toml`. Add a block for your adapter and replace the example paths. The command runs directly on your computer. Use your model environment’s interpreter and only run commands you trust.
 
 ```toml
 [policies.trained]
@@ -36,18 +36,30 @@ timeout = 120
 ```
 
 ```sh
-uv run play.py --config play.local.toml --policy trained --check
-uv run play.py --config play.local.toml --policy trained --seed 6
+uv run hanabi-live --policy trained --check
+uv run hanabi-live --policy trained --seed 6
 ```
 
-Set `policy = "trained"` at the top of that file to make it the default for that config. A relative `cwd` starts at the config file's directory. The adapter runs on your computer with its own dependencies and weights. The timeout is in seconds per reply, including initial loading. An illegal response, timeout or model failure stops the game.
+The launcher reads one file. An explicit `--config` takes priority, followed by `configs/play.local.toml`, then `configs/play.toml`. Files are never merged. The `--policy` and `--seed` flags override that file for one run. Set `policy = "trained"` at the top of the local file to make your model the default.
 
-For a separate evaluation in your own simulator, see [Compare a policy with WillFlame](guides/compare-with-willflame.md).
+A relative `cwd` starts at the config file’s directory. The timeout applies to each reply in seconds, including model loading on the first turn. An invalid reply or timeout stops the game. Use `--check` to see adapter errors. If Docker fails to start, check `docker info` and `docker compose version`.
 
-## Local setup
+## How the game works
 
-Docker builds PostgreSQL and a [pinned Hanabi Live fork revision](https://github.com/ravihammond/hanabi-live/tree/65fd05ac75ffc71e32b310e61b37da6bc19e26eb) with support for custom deals and private seats. It uses a separate Compose project, temporary database and loopback ports per game. The browser and policy need no server credentials. Keep the join link private. A closed tab can rejoin with the same link while the game runs.
+The game uses No Variant, five cards per player and eight starting clues. A seed from 0 to 4294967295 fixes the deck and seats through [JAX](https://github.com/jax-ml/jax). Model randomness is separate. The game server enforces the rules and scores zero on three strikes.
 
-If startup fails, confirm `docker info` and `docker compose version` work. If a model fails, run `--check` with the same config and send adapter logs to stderr. Run the local tests with `uv run python -m unittest discover -s tests`.
+Docker builds the game from the [included Hanabi Live source](third_party/hanabi-live) under its [GPL-3.0 license](third_party/hanabi-live/LICENSE). Each game uses a temporary database and localhost ports. You can edit the included source and run the launcher again to rebuild.
 
-Hanabi Live retains its [GPL-3.0 license](https://github.com/Hanabi-Live/hanabi-live/blob/main/LICENSE). The Dockerfile fetches its source, removes unrelated administration routes and gives this app a separate session cookie.
+For a separate experiment in your own simulator, see [Compare a policy with WillFlame](guides/compare-with-willflame.md).
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| [`src/hanabi_live/`](src/hanabi_live/) | Launcher, seeded layout, observations and policy communication |
+| [`configs/play.toml`](configs/play.toml) | Default seed and policy commands |
+| [`third_party/hanabi-live/`](third_party/hanabi-live/) | Browser, game rules, Go server, database schema and assets |
+| [`docker/`](docker/) and [`docker-compose.yml`](docker-compose.yml) | Build the local source and isolate each game |
+| [`tests/`](tests/) | Run `uv run python -m unittest discover -s tests` without Docker |
+
+The launcher is [MIT licensed](LICENSE). The included game retains its [own license and attribution](third_party/hanabi-live/README.md).

@@ -6,3 +6,7 @@ __pycache__/
 *.log
 *.local.toml
 .DS_Store
+
+node_modules/
+third_party/hanabi-live/public/js/bundles/
+third_party/hanabi-live/packages/data/src/version.js

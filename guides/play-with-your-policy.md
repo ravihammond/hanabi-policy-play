@@ -7,18 +7,17 @@ Let me play a two-player, No Variant game with my trained model in the browser. 
 ## Set up the game
 
 1. Find my evaluation command, checkpoint loader, input encoder, action mapping and recurrent state handling. Reuse them. Identify a compatible two-player checkpoint. If none is available, finish the demo and adapter tests and report what is missing.
-2. Check `git --version`, `uv --version`, `docker info` and `docker compose version`. Use [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Docker Compose v2 or later](https://docs.docker.com/compose/install/). Keep the game in a separate checkout. Reuse an existing checkout if present.
-3. Run the following commands in the parent directory of my model project. Use the game directory for all subsequent launcher commands.
+2. Check `uv --version`, `docker info` and `docker compose version`. Use [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Docker Compose v2 or later](https://docs.docker.com/compose/install/). The first setup needs internet access for dependencies.
+3. Keep the game in a separate directory beside my project. Reuse an existing copy, extract the [ZIP](https://github.com/ravihammond/hanabi-policy-play/archive/refs/heads/main.zip) or run `git clone https://github.com/ravihammond/hanabi-policy-play.git`. The ZIP includes the game source and works without Git.
+4. Run all launcher commands from the game directory containing `pyproject.toml`. Check the supplied demo first.
 
 ```sh
-git clone https://github.com/ravihammond/hanabi-policy-play.git
-cd hanabi-policy-play
-uv run play.py --check
+uv run hanabi-live --config configs/play.toml --check
 ```
 
 ## Policy protocol
 
-Read `demo.py` and `observation.py` in the game checkout. Create a small adapter in **my model project**. It starts once per game and reads one UTF-8 JSON line before each move by either player. Send one JSON line back immediately. Flush stdout. Send all logging to stderr. Exit on EOF.
+Read `demo.py` and `observation.py` under `src/hanabi_live/` in the game directory. Create a small adapter in **my model project**. It starts once per game and reads one UTF-8 JSON line before each move by either player. Send one JSON line back immediately. Flush stdout. Send all logging to stderr. Exit on EOF.
 
 | Field | Meaning |
 | --- | --- |
@@ -38,7 +37,7 @@ Colors 0–4 mean red, yellow, green, white (shown as purple), blue. Ranks 0–4
 | 10–14 | Give a color clue for `id - 10` |
 | 15–19 | Give a rank clue for `id - 15` |
 
-Slot 0 is the oldest card. For example, play ID 6 selects the second oldest card. If the model uses newest first, reverse the occupied slots on input and convert its output back. After a removal, cards shift and any replacement is appended. A card's `order` stays fixed. Never infer a hidden card from the seed or pass hidden state to the model.
+Slot 0 is the oldest card. For example, play ID 6 selects the second oldest card. If the model uses newest first, reverse the occupied slots on input and convert its output back. After a removal, cards shift and any replacement is appended. A card’s `order` stays fixed. Never reconstruct the deck from the seed or give the model hidden card identities.
 
 ## Implement the adapter
 
@@ -70,7 +69,7 @@ On a human turn reply with `{"action":null}`. On the policy turn return an integ
 
 ## Connect and verify
 
-Copy `play.toml` to `play.local.toml`. Add the following block, replacing every example path and flag. Use the model environment's interpreter. Keep the local config and checkpoints out of version control.
+Copy `configs/play.toml` to `configs/play.local.toml` unless the local file already exists. Preserve existing entries. Add a block for the trained policy using the model environment’s interpreter. Replace every example path and flag. A relative `cwd` starts at the config file’s directory. Keep local paths and checkpoints out of version control.
 
 ```toml
 [policies.trained]
@@ -79,12 +78,16 @@ command = ["/path/to/model-project/.venv/bin/python", "-u", "play_adapter.py", "
 timeout = 120
 ```
 
+The launcher uses `configs/play.local.toml` automatically when present, so `--config configs/play.local.toml` is optional. It reads one file and never merges settings. Use a separate name for each policy. Set the top-level `policy` and `seed` for future games, or override them for one run.
+
 Test both seat assignments. On seed 6 the check simulates a human rank clue before asking the model to act. On seed 0 the model opens.
 
 ```sh
-uv run play.py --config play.local.toml --policy trained --check --seed 6
-uv run play.py --config play.local.toml --policy trained --check --seed 0
-uv run play.py --config play.local.toml --policy trained --seed 6
+uv run hanabi-live --policy trained --check --seed 6
+uv run hanabi-live --policy trained --check --seed 0
+uv run hanabi-live --policy trained --seed 6
 ```
 
-Compare a known observation, legal mask and deterministic prediction against offline evaluation. Check a replacement draw and both clue types. Verify that the browser shows the human seat and that one human move produces one legal reply. Use a separate test game for automated moves. Leave a fresh game running for me. Return the private localhost join link, exact restart command, selected checkpoint and test results. Explain any unresolved mismatch.
+Compare a known observation, legal mask and deterministic prediction against offline evaluation. Check a replacement draw and both clue types. Use a separate test game to verify that one human move produces one legal reply.
+
+Leave a fresh game running for me. The launcher prints a private localhost link. Give me that link to open manually, the exact restart command, selected checkpoint and test results. Explain any unresolved mismatch.

@@ -1,6 +1,6 @@
 # Build a Hanabi policy comparison with WillFlame
 
-Give this file to a coding agent in the repository that contains your policy.
+Give this file to a coding agent in the repository that contains your policy. This comparison runs independently in your simulator. You can skip the browser game and its setup.
 
 Build a local command that answers two questions about a trained policy.
 

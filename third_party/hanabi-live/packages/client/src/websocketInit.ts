@@ -1,0 +1,100 @@
+// Communication with the server is done through the WebSocket protocol. The client uses a slightly
+// modified version of the Golem WebSocket library.
+
+import { commands } from "./commands";
+import { Connection } from "./Connection";
+import { gameCommands } from "./game/ui/gameCommands";
+import { globals } from "./Globals";
+import { lobbyCommands } from "./lobby/lobbyCommands";
+import { Screen } from "./lobby/types/Screen";
+import * as modals from "./modals";
+import { websocketHostIsAllowed } from "./websocketHost";
+
+export function websocketInit(): void {
+  // Ensure that we are connecting to the right URL.
+  const domain = $("#domain").html();
+  if (!websocketHostIsAllowed(globalThis.location.hostname, domain)) {
+    modals.showError(`You are supposed to connect using the URL of: ${domain}`);
+    return;
+  }
+
+  // Prepare the URL of the WebSocket server
+  // e.g. "ws://localhost/ws"
+  const websocketProtocol =
+    globalThis.location.protocol === "https:" ? "wss" : "ws";
+  let websocketHost = globalThis.location.hostname;
+  if (globalThis.location.port !== "") {
+    websocketHost += `:${globalThis.location.port}`;
+  }
+  const urlParams = new URLSearchParams(globalThis.location.search);
+  const researchMagicJoin = urlParams.get("researchMagicJoin");
+  const websocketQuery =
+    researchMagicJoin !== null && researchMagicJoin !== "1"
+      ? `?researchMagicJoin=${encodeURIComponent(researchMagicJoin)}`
+      : "";
+  const websocketURL = `${websocketProtocol}://${websocketHost}/ws${websocketQuery}`;
+
+  // The private invitation is part of the URL. Keep it out of browser logs.
+  const conn = new Connection(websocketURL, false);
+
+  // Define event handlers
+  conn.on("open", () => {
+    // We will show the lobby upon receiving the "welcome" command from the server.
+    console.log("WebSocket connection established.");
+  });
+  conn.on("close", () => {
+    console.log("WebSocket connection disconnected / closed.");
+    modals.showError(
+      "Disconnected from the server. Either your Internet hiccuped or the server restarted.",
+    );
+  });
+  conn.on("socketError", (data: unknown) => {
+    // "socketError" is defined in the `Connection` object as mapping to the WebSocket "onerror"
+    // event.
+    console.error("WebSocket error:", data);
+  });
+
+  initCommands(conn);
+  globals.conn = conn;
+}
+
+// We specify a callback for each command/message that we expect to receive from the server.
+function initCommands(conn: Connection) {
+  // Activate the command handlers for commands relating to both the lobby and the game.
+  for (const [commandName, commandFunction] of commands) {
+    conn.on(commandName, (data: unknown) => {
+      commandFunction(data);
+    });
+  }
+
+  // Activate the command handlers for lobby-related commands.
+  for (const [commandName, commandFunction] of lobbyCommands) {
+    conn.on(commandName, (data: unknown) => {
+      commandFunction(data);
+    });
+  }
+
+  // Activate the command handlers for game-related commands.
+  for (const [commandName, commandFunction] of gameCommands) {
+    conn.on(commandName, (data: unknown) => {
+      // As a safety precaution, ignore any game-related commands if we are not inside of a game.
+      if (globals.currentScreen !== Screen.Game || globals.ui === null) {
+        return;
+      }
+
+      // As a safety precaution, ignore any game-related commands if we are still loading the UI.
+      // The only commands that we should receive while loading are:
+      // 1) "init" (in response to a "getGameInfo1") and
+      // 2) "gameActionList" (in response to a "getGameInfo2")
+      if (
+        globals.ui.globals.loading
+        && commandName !== "init"
+        && commandName !== "gameActionList"
+      ) {
+        return;
+      }
+
+      commandFunction(data);
+    });
+  }
+}

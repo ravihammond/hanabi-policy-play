@@ -1,0 +1,12 @@
+// We must have a "tsconfig.json" file next to the "eslint.config.mjs" file.
+{
+  "$schema": "https://raw.githubusercontent.com/complete-ts/complete/main/packages/complete-tsconfig/schemas/tsconfig-strict-schema.json",
+
+  "extends": [
+    "complete-tsconfig/tsconfig.base.json",
+    "./tsconfig.monorepo.json",
+    "complete-tsconfig/tsconfig.node.json",
+  ],
+
+  "include": ["./misc/file.ts"],
+}
