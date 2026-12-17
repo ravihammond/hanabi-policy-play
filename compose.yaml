@@ -1,0 +1,44 @@
+services:
+  db:
+    build:
+      context: .
+      target: database
+    environment:
+      POSTGRES_USER: hanabi
+      POSTGRES_DB: hanabi
+      POSTGRES_PASSWORD: ${PLAY_DB_PASSWORD:?Start with uv run play.py}
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hanabi -d hanabi"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+
+  game:
+    build:
+      context: .
+      target: server
+    depends_on:
+      db:
+        condition: service_healthy
+    init: true
+    ports:
+      - "127.0.0.1::80"
+      - "127.0.0.1::8081"
+    environment:
+      DOMAIN: localhost
+      PORT: "80"
+      LOCALHOST_HOST: 0.0.0.0
+      LOCALHOST_PORT: "8081"
+      SESSION_SECRET: ${PLAY_SECRET:?Start with uv run play.py}
+      HANABI_LIVE_ADMIN_TOKEN: ${PLAY_TOKEN:?Start with uv run play.py}
+      DB_HOST: db
+      DB_USER: hanabi
+      DB_NAME: hanabi
+      DB_PASSWORD: ${PLAY_DB_PASSWORD:?Start with uv run play.py}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/health >/dev/null && wget -q --spider http://127.0.0.1/public/js/bundles/main.min.js"]
+      interval: 2s
+      timeout: 3s
+      retries: 45

@@ -1,0 +1,14 @@
+[project]
+name = "hanabi-policy-play"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "jax==0.4.33",
+    "jaxlib==0.4.33",
+    "numpy==1.26.4",
+    "scipy==1.12.0",
+]
+
+[tool.uv]
+package = false
+python-preference = "only-managed"
