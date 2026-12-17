@@ -44,7 +44,9 @@ class LauncherTests(unittest.TestCase):
             local = folder / "play.local.toml"
             config = 'policy = "demo"\nseed = 6\n[policies.demo]\ncommand = ["demo"]\n'
             default.write_text(config)
-            args = Namespace(config=None, policy=None, seed=None)
+            args = Namespace(
+                config=None, policy=None, seed=None, players=None, human_seat=None
+            )
             self.assertEqual(settings(args)[:2], ("demo", 6))
 
             # Adding a local file changes the default without editing the shared file.
@@ -56,3 +58,57 @@ class LauncherTests(unittest.TestCase):
             args.policy = "trained"
             with self.assertRaisesRegex(ValueError, "Choose a policy"):
                 settings(args)
+
+    def test_four_bots_check_as_independent_teammates(self):
+        """Run a full opening round with separate policy memory in every seat."""
+        # Seed zero puts the human in seat three. Every other seat must decide.
+        check = subprocess.run(
+            [
+                "hanabi-live",
+                "--config",
+                "configs/play.toml",
+                "--players",
+                "5",
+                "--check",
+                "--seed",
+                "0",
+                "--policy",
+                "demo",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertEqual(
+            [
+                line.split()[-1]
+                for line in check.stdout.splitlines()
+                if "returned legal action" in line
+            ],
+            ["0.", "1.", "2.", "4."],
+        )
+
+    def test_config_controls_table_size_and_human_seat(self):
+        """Use the same opening seat at different sizes without editing the deal."""
+        # This reproduces a five-player table with the human opening on seed zero.
+        with TemporaryDirectory() as temp:
+            config = Path(temp) / "play.toml"
+            config.write_text(
+                'policy = "demo"\nseed = 0\nplayers = 5\nhuman_seat = 0\n'
+                '[policies.demo]\ncommand = ["python","-u","-m","hanabi_live.demo"]\n'
+            )
+            command = ["hanabi-live", "--config", str(config), "--check"]
+            check = subprocess.run(command, capture_output=True, text=True, timeout=60)
+            self.assertEqual(check.returncode, 0, check.stderr)
+            self.assertNotIn("seat 0.", check.stdout)
+            self.assertEqual(check.stdout.count("returned legal action"), 4)
+            check = subprocess.run(
+                command + ["--players", "3", "--human-seat", "1"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(check.returncode, 0, check.stderr)
+            self.assertNotIn("seat 1.", check.stdout)
+            self.assertEqual(check.stdout.count("returned legal action"), 2)

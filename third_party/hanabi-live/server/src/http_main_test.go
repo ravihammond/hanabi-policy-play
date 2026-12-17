@@ -7,10 +7,11 @@ import (
 	"testing"
 )
 
+// TestMainPageTitleUsesWebsiteNameInDevMode checks what the player sees in the tab.
 func TestMainPageTitleUsesWebsiteNameInDevMode(t *testing.T) {
 	researchTestInit(t)
-	versionPath = path.Join(projectPath, "public", "js", "bundles", "version.txt")
-	isDev = true
+	// Use the same version Docker copies into the bundle when it builds the game.
+	versionPath = path.Join(projectPath, "VERSION")
 
 	response := httptest.NewRecorder()
 	httpServeTemplate(response, &TemplateData{
@@ -28,7 +29,9 @@ func TestMainPageTitleUsesWebsiteNameInDevMode(t *testing.T) {
 	}
 }
 
+// titleHTML extracts the page title for a concise test failure.
 func titleHTML(body []byte) []byte {
+	// Report no title when the template omitted either tag.
 	start := bytes.Index(body, []byte("<title>"))
 	end := bytes.Index(body, []byte("</title>"))
 	if start == -1 || end == -1 || end < start {

@@ -1,6 +1,6 @@
 # Hanabi Policy Play
 
-Play a two-player game of [Hanabi Live](https://github.com/Hanabi-Live/hanabi-live) in your browser with a local policy as your teammate. The included demo plays by simple rules. You can start without an account or a trained model.
+Play [Hanabi Live](https://github.com/Hanabi-Live/hanabi-live) in your browser with **2 to 5 players**. You control one seat. Your chosen local policy plays all other seats. The included demo plays by simple rules. You can start without an account or a trained model.
 
 ## Start a game
 
@@ -14,13 +14,17 @@ uv run hanabi-live
 
 **Open the private localhost link printed in the terminal.** The browser does not open automatically. Keep the command running while you play. You can use the same link to rejoin. The launcher prints the final score and stops the game containers when the game ends. Press **Ctrl+C** to stop early.
 
-The default game uses the demo policy and seed 6. You go first. Run the command again for the same deal, or change the seed.
+The default two-player game uses the demo policy and seed 6. You go first. Run the command again for the same deal, or change the seed.
 
 | Command | Result |
 | --- | --- |
-| `uv run hanabi-live --seed 0` | Play a deal where the policy goes first |
-| `uv run hanabi-live --check` | Check one policy decision without starting Docker |
+| `uv run hanabi-live --players 3` | Play with two policy teammates |
+| `uv run hanabi-live --players 4 --seed 42` | Deal four hands with a reproducible seat order |
+| `uv run hanabi-live --players 5 --seed 0 --human-seat 0` | Open a five-player game yourself |
+| `uv run hanabi-live --check` | Check one decision per policy seat without Docker |
 | `uv run hanabi-live --config configs/play.toml` | Use the supplied defaults even if a local config exists |
+
+Set `players = 2`, `3`, `4` or `5` at the top of the config to save your preferred table size. The seed normally assigns seats. Use `human_seat = 0` to play first, or choose any seat up to `players - 1`. Reserving a seat keeps the deck and the relative order of the bots unchanged.
 
 ## Play with your own model
 
@@ -40,13 +44,15 @@ uv run hanabi-live --policy trained --check
 uv run hanabi-live --policy trained --seed 6
 ```
 
-The launcher reads one file. An explicit `--config` takes priority, followed by `configs/play.local.toml`, then `configs/play.toml`. Files are never merged. The `--policy` and `--seed` flags override that file for one run. Set `policy = "trained"` at the top of the local file to make your model the default.
+The launcher reads one file. An explicit `--config` takes priority, followed by `configs/play.local.toml`, then `configs/play.toml`. Files are never merged. The `--players`, `--human-seat`, `--policy` and `--seed` flags override that file for one run. Set `policy = "trained"` at the top of the local file to make your model the default.
+
+Choose a checkpoint trained for the requested player count. Each policy seat runs its own copy of the command with separate memory. A five-player game can load four copies of your model. Test the fit with `uv run hanabi-live --players 5 --policy trained --check`.
 
 A relative `cwd` starts at the config file’s directory. The timeout applies to each reply in seconds, including model loading on the first turn. An invalid reply or timeout stops the game. Use `--check` to see adapter errors. If Docker fails to start, check `docker info` and `docker compose version`.
 
 ## How the game works
 
-The game uses No Variant, five cards per player and eight starting clues. A seed from 0 to 4294967295 fixes the deck and seats through [JAX](https://github.com/jax-ml/jax). Model randomness is separate. The game server enforces the rules and scores zero on three strikes.
+The game uses No Variant and eight starting clues. Each player starts with five cards in a two- or three-player game and four cards in a four- or five-player game. A seed from 0 to 4294967295 fixes the deck and seats through [JAX](https://github.com/jax-ml/jax). Model randomness is separate. The game server enforces the rules and scores zero on three strikes.
 
 Docker builds the game from the [included Hanabi Live source](third_party/hanabi-live) under its [GPL-3.0 license](third_party/hanabi-live/LICENSE). Each game uses a temporary database and localhost ports. You can edit the included source and run the launcher again to rebuild.
 
@@ -57,7 +63,7 @@ For a separate experiment in your own simulator, see [Compare a policy with Will
 | Path | Purpose |
 | --- | --- |
 | [`src/hanabi_live/`](src/hanabi_live/) | Launcher, seeded layout, observations and policy communication |
-| [`configs/play.toml`](configs/play.toml) | Default seed and policy commands |
+| [`configs/play.toml`](configs/play.toml) | Table size, seat, seed and policy commands |
 | [`third_party/hanabi-live/`](third_party/hanabi-live/) | Browser, game rules, Go server, database schema and assets |
 | [`docker/`](docker/) and [`docker-compose.yml`](docker-compose.yml) | Build the local source and isolate each game |
 | [`tests/`](tests/) | Run `uv run python -m unittest discover -s tests` without Docker |

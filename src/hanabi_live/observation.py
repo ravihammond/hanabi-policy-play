@@ -1,4 +1,4 @@
-"""Project accepted Hanabi Live actions into one seat's observations."""
+"""Project accepted Hanabi Live actions into each seat's observations."""
 
 import json
 
@@ -6,16 +6,34 @@ import json
 LIVE_TO_MODEL = (0, 1, 2, 4, 3)
 
 
-class Table:
-    """Track the public state of one standard two-player game."""
+def hand_size(players: int) -> int:
+    """Return the number of slots used throughout a standard game."""
+    # Keep the original width even when a hand shrinks after the final draw.
+    return 5 if players <= 3 else 4
 
-    def __init__(self, deck: list[dict], seat: int):
+
+def clue_bases(players: int, offset: int) -> tuple[int, int]:
+    """Return the first color and rank IDs for a relative teammate."""
+    # Clues follow plays and discards. The next seat has offset zero.
+    color = 2 * hand_size(players) + 5 * offset
+    return color, color + 5 * (players - 1)
+
+
+class Table:
+    """Track the public state of one game shared by all seats."""
+
+    def __init__(self, deck: list[dict], seats: list[int]):
         """Keep the deal private and use stable draw orders for physical cards."""
-        # Insertion order keeps the oldest card first. Each key also gives its slot.
+        # Deal a full hand to each seat. The order-to-slot map keeps the oldest card first.
         self._deck = deck
-        self.seat = seat
-        self.hands = [{start + i: i for i in range(5)} for start in (0, 5)]
-        self.next_order = 10
+        self.seats = seats
+        self.players = len(seats)
+        self.width = hand_size(self.players)
+        self.next_order = self.width * self.players
+        self.hands = [
+            {start + i: i for i in range(self.width)}
+            for start in range(0, self.next_order, self.width)
+        ]
         self.turn = 0
         self.clues = 8
         self.strikes = 0
@@ -23,23 +41,49 @@ class Table:
         self.discards = []
         self.last_action = None
         self.possible = [
-            {"colors": list(range(5)), "ranks": list(range(5))} for _ in deck
+            {"order": order, "colors": list(range(5)), "ranks": list(range(5))}
+            for order in range(len(deck))
         ]
 
-    def available(self) -> set[int]:
-        """List standard legal actions for the policy at this turn."""
-        if self.turn % 2 != self.seat:
-            # The human's legal clues would reveal the policy's hidden hand.
-            return set()
-        hand = self.hands[self.seat]
-        expected = {5 + i for i in range(len(hand))}
-        if self.clues < 8:
-            expected.update(range(len(hand)))
+        # Teammates share all face-up hands. A move changes just one of them.
+        self._visible = [self._visible_hand(seat) for seat in range(self.players)]
+
+    def _visible_hand(self, seat: int) -> list[dict]:
+        """Combine identities with public clue knowledge for other viewers."""
+        # Keep the face separate from the clues the owner is allowed to see.
+        return [
+            {**self.possible[order], **self._deck[order]} for order in self.hands[seat]
+        ]
+
+    @property
+    def active(self) -> int:
+        """Return the physical seat that owns the current turn."""
+        # The deal sets the seat order once. Turns always start at seat zero.
+        return self.turn % self.players
+
+    def available(self) -> dict[int, tuple[int, int, int]]:
+        """Map model actions to legal (type, target, value) triples."""
+        # Only an acting policy can see which clues are legal.
+        actor = self.active
+        if not self.seats[actor]:
+            return {}
+        moves = {}
+        for order, slot in self.hands[actor].items():
+            moves[self.width + slot] = (0, order, 0)
+            if self.clues < 8:
+                moves[slot] = (1, order, 0)
+
+        # Each other seat has a block of five colors and a block of five ranks.
         if self.clues:
-            for order in self.hands[1 - self.seat]:
-                card = self._deck[order]
-                expected.update((10 + card["color"], 15 + card["rank"]))
-        return expected
+            for offset in range(self.players - 1):
+                target = (actor + 1 + offset) % self.players
+                color_base, rank_base = clue_bases(self.players, offset)
+                for order in self.hands[target]:
+                    card = self._deck[order]
+                    color, rank = card["color"], card["rank"]
+                    moves[color_base + color] = (2, target, LIVE_TO_MODEL[color])
+                    moves[rank_base + rank] = (3, target, rank + 1)
+        return moves
 
     def _action_id(self, move: dict, actor: int) -> int:
         """Translate a move using the acting hand before any removal."""
@@ -49,24 +93,32 @@ class Table:
             slot = self.hands[actor].get(target)
             if slot is None:
                 raise ValueError("Card target is outside the acting hand")
-            return slot + (5 if kind == 0 else 0)
+            return slot + (self.width if kind == 0 else 0)
 
-        # Check the recipient before dropping the target from the model ID.
-        if target != 1 - actor:
-            raise ValueError("Clue target does not match the other seat")
+        # Clue IDs count teammates clockwise from the giver, wrapping at seat zero.
+        if not 0 <= target < self.players or target == actor:
+            raise ValueError("Clue target must be another seat")
+        color, rank = clue_bases(self.players, (target - actor - 1) % self.players)
         if kind == 2 and 0 <= value < 5:
-            return 10 + LIVE_TO_MODEL[value]
+            return color + LIVE_TO_MODEL[value]
         if kind == 3 and 1 <= value <= 5:
-            return 14 + value
+            return rank + value - 1
         raise ValueError("Unexpected Hanabi clue type or value")
 
     def legal(self, encoded: list[str]) -> dict[int, str]:
         """Keep the server's exact JSON strings and verify them against the deal."""
-        if self.turn % 2 != self.seat:
+        if not self.seats[self.active]:
             return {}
-        # Keep the wire format intact so the server receives its original move.
-        moves = {self._action_id(json.loads(s), self.seat): s for s in encoded}
-        if self.available() != moves.keys() or len(moves) != len(encoded):
+
+        # The server supplies compact JSON objects. Decode them in one pass,
+        # keeping each original string for the eventual move submission.
+        actor = self.active
+        actions = json.loads("[" + ",".join(encoded) + "]")
+        moves = {
+            self._action_id(action, actor): raw
+            for action, raw in zip(actions, encoded, strict=True)
+        }
+        if self.available().keys() != moves.keys() or len(moves) != len(encoded):
             raise ValueError(f"Legal moves disagree with the deal at turn {self.turn}")
         return moves
 
@@ -75,13 +127,16 @@ class Table:
         # A repeated or skipped turn would change the policy’s memory.
         if move["turn_index"] != self.turn:
             raise ValueError(f"Out-of-order action at turn {self.turn}")
-        actor = self.turn % 2
+        actor = self.active
         index = self._action_id(move, actor)
         event = {"actor": actor, "action": index}
-        if index < 10:
-            event.update(self._remove(actor, move["target"], index >= 5))
+        if move["type"] < 2:
+            changed = actor
+            event.update(self._remove(actor, move["target"], move["type"] == 0))
         else:
-            event["touched"] = self._clue(1 - actor, index)
+            changed = move["target"]
+            event["touched"] = self._clue(changed, move["type"], move["value"])
+        self._visible[changed] = self._visible_hand(changed)
         self.last_action = event
         self.turn += 1
 
@@ -112,11 +167,13 @@ class Table:
             self.next_order += 1
         return {"order": order, **card, "failed": failed}
 
-    def _clue(self, target: int, index: int) -> list[int]:
+    def _clue(self, target: int, kind: int, value: int) -> list[int]:
         """Apply both positive and negative information to the receiving hand."""
         # A clue fixes one attribute on every touched card and rules it out elsewhere.
         self.clues -= 1
-        field, value = ("color", index - 10) if index < 15 else ("rank", index - 15)
+        field, value = (
+            ("color", LIVE_TO_MODEL[value]) if kind == 2 else ("rank", value - 1)
+        )
         touched = []
         for order in self.hands[target]:
             if self._deck[order][field] == value:
@@ -127,28 +184,21 @@ class Table:
                 self.possible[order][field + "s"] = [v for v in values if v != value]
         return touched
 
-    def _card(self, seat: int, order: int) -> dict:
-        """Only the other player's hand has visible identities."""
-        # Everyone sees the clue history, but only the partner sees the face.
-        visible = self._deck[order] if seat != self.seat else {}
-        return {"order": order, **self.possible[order], **visible}
-
-    def view(self, legal: dict[int, str] | set[int]) -> dict:
+    def view(self, seat: int, legal: dict) -> dict:
         """Return a JSON-ready view with no seed, draw pile or hidden identities."""
-        # Send only public facts and the cards this seat is allowed to see.
+        # Replace only the viewer's hand before giving the view to its adapter.
+        hands = self._visible.copy()
+        hands[seat] = [self.possible[order] for order in self.hands[seat]]
         return {
             "turn": self.turn,
-            "seat": self.seat,
-            "active": self.turn % 2,
-            "hands": [
-                [self._card(i, order) for order in hand]
-                for i, hand in enumerate(self.hands)
-            ],
+            "seat": seat,
+            "active": self.active,
+            "hands": hands,
             "clues": self.clues,
             "strikes": self.strikes,
             "stacks": self.stacks,
             "discards": self.discards,
             "deck_size": len(self._deck) - self.next_order,
             "last_action": self.last_action,
-            "legal_actions": sorted(legal),
+            "legal_actions": sorted(legal) if seat == self.active else [],
         }

@@ -13,7 +13,7 @@ from hanabi_live.config import ROOT, settings
 from hanabi_live.control_api import GameAPI
 from hanabi_live.layout import make_layout
 from hanabi_live.observation import Table
-from hanabi_live.policy import policy_process, query
+from hanabi_live.policy import observe, policy_process, policy_team, query
 
 
 class ProtocolTests(unittest.IsolatedAsyncioTestCase):
@@ -23,18 +23,22 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         """A stateful process receives both players' turns, including the first."""
         # Check the actual command and working directory in the supplied config.
         args = argparse.Namespace(
-            config=ROOT / "configs" / "play.toml", policy="demo", seed=0
+            config=ROOT / "configs" / "play.toml",
+            policy="demo",
+            seed=0,
+            players=None,
+            human_seat=None,
         )
-        name, seed, command, cwd, _ = settings(args)
-        self.assertEqual((name, seed), ("demo", 0))
-        self.assertEqual(cwd, ROOT / "configs")
-        table = Table(make_layout(seed)[0], seat=0)
+        config = settings(args)
+        self.assertEqual((config.name, config.seed), ("demo", 0))
+        self.assertEqual(config.cwd, ROOT / "configs")
+        table = Table(make_layout(config.seed)[0], seats=[1, 0])
         legal = table.available()
-        async with policy_process(command, cwd) as proc:
-            action = await query(proc, table.view(legal), 5)
+        async with policy_process(config.command, config.cwd) as proc:
+            action = await query(proc, table.view(0, legal), 5)
             self.assertIn(action, legal)
             table.apply(dict(turn_index=0, type=3, target=1, value=1))
-            self.assertIsNone(await query(proc, table.view({}), 5))
+            self.assertIsNone(await query(proc, table.view(0, {}), 5))
 
     async def test_invalid_responses(self):
         """Missing, malformed, boolean, illegal or unsolicited actions are errors."""
@@ -70,7 +74,7 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def test_fast_human(self):
         """An intervening human move must not skip a recurrent observation."""
         # Both players clue ones. After both moves the server also allows discards.
-        table = Table(make_layout(0)[0], seat=0)
+        table = Table(make_layout(0)[0], seats=[1, 0])
         plays = [dict(type=0, target=i, value=0) for i in range(5)]
         colors = [dict(type=2, target=1, value=i) for i in (0, 2, 3, 4)]
         ranks = [dict(type=3, target=1, value=i) for i in (1, 3, 4)]
@@ -117,13 +121,13 @@ for turn, line in enumerate(sys.stdin):
     print(json.dumps({"action": 15 if turn % 2 == 0 else None}), flush=True)
 """
         async with policy_process([sys.executable, "-c", program], Path.cwd()) as proc:
-            await run_game(api, table, proc, 2)
+            await run_game(api, table, {0: proc}, 2)
         self.assertEqual([0, 2], [call.args[1] for call in api.act.call_args_list])
 
     async def test_fast_human_finishes_game(self):
         """An immediate last play must still have its own pre-action view."""
         # The first poll can contain the final move before we see its turn.
-        table = Table(make_layout(0)[0], seat=1)
+        table = Table(make_layout(0)[0], seats=[0, 1])
         table.strikes = 2
         api = Mock(spec=GameAPI)
         api.status.return_value = dict(
@@ -136,7 +140,7 @@ for turn, line in enumerate(sys.stdin):
         program = "import sys; input(); print('invalid reply', flush=True)"
         async with policy_process([sys.executable, "-c", program], Path.cwd()) as proc:
             with self.assertRaisesRegex(ValueError, "Expected one JSON reply"):
-                await run_game(api, table, proc, 2)
+                await run_game(api, table, {1: proc}, 2)
 
     def test_unconfirmed_move(self):
         """A successful HTTP response alone cannot advance the policy."""
@@ -159,3 +163,49 @@ for turn, line in enumerate(sys.stdin):
             )
             with self.assertRaisesRegex(RuntimeError, "did not confirm"):
                 api.act('{"type":0,"target":3,"value":0}', 0)
+
+    def test_routing_follows_seeded_roster(self):
+        """Submit an opening move for the right bot after the seed shuffles seats."""
+        # Four players start in the order Policy3, Human, Policy, Policy2.
+        deck, seats = make_layout(0, 4)
+        created = dict(
+            game_seed=0,
+            game_id="g",
+            seat_order=seats,
+            layout_source="payload",
+            join_links={"Human": "/join/guest"},
+        )
+        move = dict(type=0, target=0, value=0)
+        status = dict(actions=[dict(move, turn_index=0)])
+        with patch("urllib.request.build_opener") as opener:
+            send = opener.return_value.open
+            send.side_effect = [
+                io.BytesIO(json.dumps(data).encode()) for data in (created, status)
+            ]
+            api = GameAPI(1234, 1235, "unused")
+            api.create(0, deck, seats)
+            api.act(json.dumps(move), 0)
+        setup, action = [json.loads(call.args[0].data) for call in send.call_args_list]
+        self.assertEqual(
+            [p["roster_player_id"] for p in setup["roster_players"]],
+            ["Human", "Policy", "Policy2", "Policy3"],
+        )
+        self.assertEqual(action["roster_player_id"], "Policy3")
+
+    async def test_observer_must_wait_for_its_own_turn(self):
+        """Report the offending seat if a second bot also submits an action."""
+        # Two processes each see their own cards hidden. The second bot tries
+        # to play during the first bot's turn instead of replying with null.
+        table = Table(*make_layout(42, 3))
+        program = """
+import json
+view = json.loads(input())
+assert all("rank" not in card for card in view["hands"][view["seat"]])
+assert bool(view["legal_actions"]) == (view["seat"] == 0)
+print('{"action":5}', flush=True)
+"""
+        async with policy_team(
+            table.seats, [sys.executable, "-c", program], Path.cwd()
+        ) as team:
+            with self.assertRaisesRegex(ValueError, "seat 2.*null"):
+                await observe(team, table, table.available(), 5)

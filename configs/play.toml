@@ -1,6 +1,8 @@
 # Choose a policy below or pass --policy NAME. Change seed for another deal.
 policy = "demo"
 seed = 6
+players = 2  # You and one to four policy teammates.
+# human_seat = 0  # Uncomment to go first. Otherwise the seed selects your seat.
 
 [policies.demo]
 command = ["python", "-u", "-m", "hanabi_live.demo"]

@@ -1,4 +1,4 @@
-// Local two-player build of Hanabi Live. Compose supplies the environment.
+// Local Hanabi Live for one human and up to four policies.
 package main
 
 import (
@@ -12,12 +12,14 @@ import (
 	"github.com/sasha-s/go-deadlock"
 )
 
+// The local edition always serves the editable client and disables idle timeouts.
+const isDev = true
+
 var (
 	projectPath string
 	jsonPath    string
 	versionPath string
 
-	isDev           = true
 	models          *Models
 	datetimeStarted time.Time
 	tables          = NewTables()

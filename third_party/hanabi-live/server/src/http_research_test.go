@@ -533,7 +533,6 @@ func researchTestInit(t *testing.T) {
 	researchSessions = make(map[string]*ResearchSession)
 	researchJoinTokens = make(map[string]*ResearchJoinToken)
 	researchGuestUsers = make(map[int]*ResearchJoinToken)
-	isDev = true
 	colorsInit()
 	suitsInit()
 	variantsInit()

@@ -1,4 +1,4 @@
-"""Regression checks for the two-player JAXMARL deal."""
+"""Regression checks for the JAXMARL deal."""
 
 import unittest
 
@@ -34,3 +34,30 @@ class LayoutTest(unittest.TestCase):
         for seed in (-1, 2**32, True, 1.5, "1"):
             with self.subTest(seed=seed), self.assertRaises(ValueError):
                 make_layout(seed)
+
+    def test_seed_zero_for_each_table_size(self):
+        """Match the independently dealt JAXMARL roster at each table size."""
+        # The player count changes the seat shuffle but preserves the draw order.
+        expected_deck, _ = make_layout(0)
+        for players, seats in ((3, [0, 1, 2]), (4, [3, 0, 1, 2]), (5, [2, 3, 1, 0, 4])):
+            with self.subTest(players=players):
+                self.assertEqual(make_layout(0, players), (expected_deck, seats))
+
+    def test_unsupported_player_counts(self):
+        """Reject unsupported table sizes before dealing any cards."""
+        # TOML also permits floats and booleans. Neither represents a seat count.
+        for players in (1, 6, 3.0, False, "4"):
+            with (
+                self.subTest(players=players),
+                self.assertRaisesRegex(ValueError, "players"),
+            ):
+                make_layout(0, players)
+
+    def test_required_human_seat_preserves_the_seeded_bot_order(self):
+        """The human can open a five-player game without changing the deal."""
+        # Seed zero naturally assigns [2, 3, 1, 0, 4]. Reserve seat zero for the human.
+        deck, _ = make_layout(0, 5)
+        self.assertEqual(make_layout(0, 5, human_seat=0), (deck, [0, 2, 3, 1, 4]))
+        for invalid in (-1, 5, True):
+            with self.assertRaisesRegex(ValueError, "human_seat"):
+                make_layout(0, 5, human_seat=invalid)

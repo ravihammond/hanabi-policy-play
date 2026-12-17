@@ -1,8 +1,11 @@
-"""Connect the two seats and verify moves against the local server."""
+"""Connect the players and verify moves against the local server."""
 
 import json
 from urllib import error, request
 from urllib.parse import urlsplit
+
+# Roster IDs stay stable when a seed shuffles their physical seats.
+PLAYER_IDS = ("Human", "Policy", "Policy2", "Policy3", "Policy4")
 
 
 class GameAPI:
@@ -35,8 +38,12 @@ class GameAPI:
         """Supply the full resolved layout and return only the human's join link."""
         # The roster stays fixed while the seed decides who goes first.
         players = [
-            {"roster_index": 0, "roster_player_id": "Human", "type": "human"},
-            {"roster_index": 1, "roster_player_id": "Policy", "type": "bot"},
+            {
+                "roster_index": i,
+                "roster_player_id": PLAYER_IDS[i],
+                "type": "human" if i == 0 else "bot",
+            }
+            for i in range(len(seats))
         ]
         created = self._call(
             "/single-game",
@@ -59,6 +66,7 @@ class GameAPI:
             or created["layout_source"] != "payload"
         ):
             raise RuntimeError("Server did not confirm the requested layout")
+        self.player_ids = [PLAYER_IDS[i] for i in seats]
         self.session = f"/sessions/{created['game_id']}"
         path = urlsplit(created["join_links"]["Human"]).path
         if not path.startswith("/join/"):
@@ -76,7 +84,7 @@ class GameAPI:
         status = self._call(
             self.session + "/bot-action",
             {
-                "roster_player_id": "Policy",
+                "roster_player_id": self.player_ids[turn % len(self.player_ids)],
                 "action": encoded,
             },
         )

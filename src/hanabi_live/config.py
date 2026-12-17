@@ -4,11 +4,24 @@ import argparse
 import math
 import tomllib
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def settings(args: argparse.Namespace) -> tuple:
+class Settings(NamedTuple):
+    """Hold the chosen policy and deal for a single game."""
+
+    name: str
+    seed: int
+    command: list[str]
+    cwd: Path
+    timeout: float
+    players: int
+    human_seat: int | None
+
+
+def settings(args: argparse.Namespace) -> Settings:
     """Select a named policy and resolve its working directory beside the config."""
     # A local file selects the researcher's model without editing the shared demo.
     local = ROOT / "configs" / "play.local.toml"
@@ -36,5 +49,11 @@ def settings(args: argparse.Namespace) -> tuple:
     timeout = float(selected.get("timeout", 120))
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be a positive number of seconds")
+
+    # Zero is a valid seed and the opening seat, so only fall back for absent flags.
     seed = args.seed if args.seed is not None else data["seed"]
-    return name, seed, command, cwd, timeout
+    players = args.players if args.players is not None else data.get("players", 2)
+    human_seat = (
+        args.human_seat if args.human_seat is not None else data.get("human_seat")
+    )
+    return Settings(name, seed, command, cwd, timeout, players, human_seat)

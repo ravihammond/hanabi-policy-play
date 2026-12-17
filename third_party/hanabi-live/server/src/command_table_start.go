@@ -4,7 +4,7 @@ import (
 	"time"
 )
 
-// tableStart deals the validated layout when both players are present.
+// tableStart deals the validated layout when every player is present.
 func tableStart(t *Table, humanID int) {
 	// The launcher has already resolved the deck and the order of the seats.
 	t.Options.NumPlayers = len(t.Players)

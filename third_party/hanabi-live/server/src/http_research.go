@@ -74,8 +74,8 @@ type CreatedResearchSingleGame struct {
 type ResearchSession struct {
 	GameID                string
 	TableID               uint64
-	RosterPlayerIDsBySeat [2]string
-	BotID                 string
+	RosterPlayerIDsBySeat []string
+	HumanID               string
 }
 
 type ResearchJoinToken struct {
@@ -141,7 +141,8 @@ func researchCreateSingleGame(c *gin.Context) {
 	}
 
 	// Resolve the validated seat order once for both the table and its HTTP session.
-	var roster, seats [2]ResearchRosterPlayer
+	roster := make([]ResearchRosterPlayer, len(payload.RosterPlayers))
+	seats := make([]ResearchRosterPlayer, len(layout.seatOrder))
 	for _, player := range payload.RosterPlayers {
 		roster[player.RosterIndex] = player
 	}
@@ -191,55 +192,72 @@ func researchPostBotAction(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"detail": err.Error()})
 		return
 	}
-	if payload.RosterPlayerID != session.BotID {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"detail": "Only the policy may submit a bot action."})
+	if payload.RosterPlayerID == session.HumanID {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"detail": "Only a policy may submit a bot action."})
 		return
 	}
 
-	actor, command := prepareBotCommand(c, session, payload.Action)
-	if actor == nil {
-		return
+	// Release the action lock before status takes its own snapshot.
+	if researchApplyBotAction(c, session, payload) {
+		c.JSON(http.StatusOK, researchSessionStatus(session))
 	}
-	// The normal action handler acquires the table lock and applies the game rules.
-	commandAction(context.Background(), actor, command)
-	c.JSON(http.StatusOK, researchSessionStatus(session))
 }
 
-// prepareBotCommand checks a move against the live table before releasing its lock.
-// It reports a rejected request directly and returns a nil actor on failure.
-func prepareBotCommand(c *gin.Context, session *ResearchSession, encoded string) (*Session, *CommandData) {
+// researchApplyBotAction checks turn ownership and applies the move under one table lock.
+func researchApplyBotAction(c *gin.Context, session *ResearchSession, payload ResearchBotActionPayload) bool {
 	ctx := context.Background()
 	table, exists := getTableAndLock(ctx, nil, session.TableID, true, true)
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"detail": "Game table is not valid."})
-		return nil, nil
+		return false
 	}
 	defer table.Unlock(ctx)
 	game := table.Game
 	if !table.Running || game == nil {
 		c.JSON(http.StatusConflict, gin.H{"detail": "Game has not started."})
-		return nil, nil
+		return false
 	}
-	if game.EndCondition > EndConditionInProgress {
+	if game.EndCondition != EndConditionInProgress {
 		c.JSON(http.StatusConflict, gin.H{"detail": "Game has already completed."})
-		return nil, nil
+		return false
 	}
-	if session.BotID != session.RosterPlayerIDsBySeat[game.ActivePlayerIndex] {
+
+	// Several policies can act in succession, but only the active one owns this turn.
+	active := session.RosterPlayerIDsBySeat[game.ActivePlayerIndex]
+	if active == session.HumanID {
 		c.JSON(http.StatusConflict, gin.H{"detail": "It is the human's turn."})
-		return nil, nil
+		return false
 	}
+	if payload.RosterPlayerID != active {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"detail": "Only the active policy may move."})
+		return false
+	}
+	if err := researchApplyAction(ctx, table, payload.Action); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"detail": err.Error()})
+		return false
+	}
+	return true
+}
+
+// researchApplyAction submits exactly one move while the caller holds the table mutex.
+func researchApplyAction(ctx context.Context, table *Table, encoded string) error {
 	// Accept only an exact move string from the server's current legal list.
-	var move ResearchBotAction
-	if !stringInSlice(encoded, researchLegalActions(game)) || json.Unmarshal([]byte(encoded), &move) != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"detail": "Bot action is not legal in the current state."})
-		return nil, nil
+	game := table.Game
+	var action ResearchBotAction
+	if !stringInSlice(encoded, researchLegalActions(game)) || json.Unmarshal([]byte(encoded), &action) != nil {
+		return fmt.Errorf("Bot action is not legal in the current state.")
 	}
-	return table.Players[game.ActivePlayerIndex].Session, &CommandData{
-		TableID: table.ID,
-		Type:    move.Type,
-		Target:  move.Target,
-		Value:   move.Value,
+
+	// We already own this table's lock. The table registry still needs its read lock.
+	previousActions := len(game.Actions2)
+	commandAction(ctx, table.Players[game.ActivePlayerIndex].Session, &CommandData{
+		TableID: table.ID, Type: action.Type, Target: action.Target, Value: action.Value,
+		NoTableLock: true,
+	})
+	if len(game.Actions2) != previousActions+1 {
+		return fmt.Errorf("Action was rejected by the game.")
 	}
+	return nil
 }
 
 // researchMagicJoin binds a browser session to its reserved seat and redirects to the table.
@@ -310,13 +328,14 @@ func researchRequireAdminToken(c *gin.Context) bool {
 	return true
 }
 
-// validateResearchPayload checks the two required roles before reserving seats.
+// validateResearchPayload checks the number of seats before reserving a table.
 func validateResearchPayload(payload ResearchCreatePayload) (*validatedResearchLayout, error) {
+	// Check the supported table size before using roster indices.
 	players := payload.RosterPlayers
-	if len(players) != 2 || players[0].Type == players[1].Type {
-		return nil, fmt.Errorf("a game requires one human and one bot")
+	if len(players) < 2 || len(players) > 5 {
+		return nil, fmt.Errorf("a game requires 2 to 5 players")
 	}
-	if err := validateResearchRoster(payload.RosterPlayers); err != nil {
+	if err := validateResearchRoster(players); err != nil {
 		return nil, err
 	}
 	if payload.Game.GameSeed == nil {
@@ -327,7 +346,9 @@ func validateResearchPayload(payload ResearchCreatePayload) (*validatedResearchL
 
 // validateResearchRoster checks IDs, roster positions and role names before indexing the roster.
 func validateResearchRoster(players []ResearchRosterPlayer) error {
-	seenIndexes := make(map[int]bool)
+	// Count browser seats while checking the IDs that route each policy's moves.
+	humans := 0
+	seenIndexes := make([]bool, len(players))
 	seenIDs := make(map[string]bool)
 	for _, player := range players {
 		if player.RosterIndex < 0 || player.RosterIndex >= len(players) {
@@ -344,9 +365,14 @@ func validateResearchRoster(players []ResearchRosterPlayer) error {
 			return fmt.Errorf("Roster Player IDs must be unique.")
 		}
 		seenIDs[player.RosterPlayerID] = true
-		if player.Type != "human" && player.Type != "bot" {
+		if player.Type == "human" {
+			humans++
+		} else if player.Type != "bot" {
 			return fmt.Errorf("Roster Player type must be human or bot.")
 		}
+	}
+	if humans != 1 {
+		return fmt.Errorf("a game requires exactly one human")
 	}
 	return nil
 }
@@ -411,7 +437,7 @@ func validateResearchSeatOrder(seatOrder []int, numPlayers int) ([]int, error) {
 	if len(seatOrder) != numPlayers {
 		return nil, fmt.Errorf("Seat Order must contain %d roster indexes, got %d.", numPlayers, len(seatOrder))
 	}
-	seen := make(map[int]bool)
+	seen := make([]bool, numPlayers)
 	for _, rosterIndex := range seatOrder {
 		if rosterIndex < 0 || rosterIndex >= numPlayers || seen[rosterIndex] {
 			return nil, fmt.Errorf("Seat Order must be a permutation of roster indexes 0..%d.", numPlayers-1)
@@ -437,7 +463,7 @@ func validateResearchAssignmentMap(seatOrder []int, assignment map[string]string
 }
 
 // createResearchSingleGameTable seats the players without letting the server shuffle the deal.
-func createResearchSingleGameTable(game ResearchGamePayload, seats [2]ResearchRosterPlayer, layout *validatedResearchLayout) *Table {
+func createResearchSingleGameTable(game ResearchGamePayload, seats []ResearchRosterPlayer, layout *validatedResearchLayout) *Table {
 	ctx := context.Background()
 	gameSeed := *game.GameSeed
 	tables.Lock(ctx)
@@ -447,6 +473,7 @@ func createResearchSingleGameTable(game ResearchGamePayload, seats [2]ResearchRo
 	table := NewTable(tableName, 0)
 	table.Visible = false
 	table.MaxPlayers = len(seats)
+	table.Players = make([]*Player, len(seats))
 	table.Options = NewOptions()
 	table.Options.NumPlayers = len(seats)
 	table.Options.VariantName = DefaultVariantName
@@ -458,7 +485,7 @@ func createResearchSingleGameTable(game ResearchGamePayload, seats [2]ResearchRo
 		CustomDeck:        layout.deckOrder,
 		ResearchGameSeed:  strconv.Itoa(gameSeed),
 	}
-	// The bot is ready immediately. Only a browser join can activate the human seat.
+	// Policies are ready immediately. Only a browser join can activate the human seat.
 	for seatIndex, rosterPlayer := range seats {
 		userID := researchUserIDForTableSeat(table.ID, seatIndex)
 		username := researchDisplayName(game.IdentityDisplay, rosterPlayer, seatIndex)
@@ -467,14 +494,14 @@ func createResearchSingleGameTable(game ResearchGamePayload, seats [2]ResearchRo
 		if present {
 			sessions.Set(userID, session)
 		}
-		table.Players = append(table.Players, &Player{
+		table.Players[seatIndex] = &Player{
 			UserID:    userID,
 			Name:      username,
 			Session:   session,
 			Present:   present,
 			Stats:     &PregameStats{NumGames: 0, Variant: NewUserStatsRow()},
 			LastTyped: time.Time{},
-		})
+		}
 		tables.AddPlaying(userID, table.ID)
 	}
 	table.OwnerID = table.Players[0].UserID
@@ -484,14 +511,14 @@ func createResearchSingleGameTable(game ResearchGamePayload, seats [2]ResearchRo
 }
 
 // registerSingleGame publishes a session and its only human join link together.
-func registerSingleGame(gameID string, table *Table, seats [2]ResearchRosterPlayer) map[string]string {
+func registerSingleGame(gameID string, table *Table, seats []ResearchRosterPlayer) map[string]string {
 	session := &ResearchSession{GameID: gameID, TableID: table.ID}
+	session.RosterPlayerIDsBySeat = make([]string, len(seats))
 	var humanSeat int
 	for i, player := range seats {
 		session.RosterPlayerIDsBySeat[i] = player.RosterPlayerID
-		if player.Type == "bot" {
-			session.BotID = player.RosterPlayerID
-		} else {
+		if player.Type == "human" {
+			session.HumanID = player.RosterPlayerID
 			humanSeat = i
 		}
 	}
@@ -505,7 +532,7 @@ func registerSingleGame(gameID string, table *Table, seats [2]ResearchRosterPlay
 	researchJoinTokens[token] = join
 	researchGuestUsers[join.UserID] = join
 	researchSessionsMutex.Unlock()
-	return map[string]string{seats[humanSeat].RosterPlayerID: researchPublicBaseURL() + "/join/" + token}
+	return map[string]string{session.HumanID: researchPublicBaseURL() + "/join/" + token}
 }
 
 // researchPublicBaseURL builds the local browser address used in the join link.
@@ -601,8 +628,8 @@ func researchAttachTableStatus(status gin.H, session *ResearchSession) {
 	if !finished && game.ActivePlayerIndex >= 0 && game.ActivePlayerIndex < len(session.RosterPlayerIDsBySeat) {
 		actor := session.RosterPlayerIDsBySeat[game.ActivePlayerIndex]
 		status["current_turn_roster_player_id"] = actor
-		// Only the browser may see clues the human can give about the policy's hand.
-		if actor == session.BotID {
+		// Only the browser may see the human's available clues about policy hands.
+		if actor != session.HumanID {
 			status["legal_actions"] = researchLegalActions(game)
 		}
 	}
@@ -648,46 +675,43 @@ func researchLegalActions(game *Game) []string {
 	if game == nil || game.EndCondition > EndConditionInProgress {
 		return []string{}
 	}
+	// Every own slot permits at most two moves. Each teammate can receive
+	// at most one clue per rank and color, even when a hand has duplicates.
 	currentPlayer := game.Players[game.ActivePlayerIndex]
-	actions := make([]string, 0)
+	maxClues := (len(game.Players) - 1) * (researchDeckRanks + researchDeckColors)
+	actions := make([]string, 0, 2*len(currentPlayer.Hand)+maxClues)
+	variant := variants[game.Options.VariantName]
+	canDiscard := !variant.AtMaxClueTokens(game.ClueTokens)
 	for _, card := range currentPlayer.Hand {
-		actions = append(actions, researchEncodeAction(ResearchBotAction{
-			Type:   ActionTypePlay,
-			Target: card.Order,
-			Value:  0,
-		}))
-		if !variants[game.Options.VariantName].AtMaxClueTokens(game.ClueTokens) {
-			actions = append(actions, researchEncodeAction(ResearchBotAction{
-				Type:   ActionTypeDiscard,
-				Target: card.Order,
-				Value:  0,
-			}))
+		play := ResearchBotAction{Type: ActionTypePlay, Target: card.Order}
+		actions = append(actions, researchEncodeAction(play))
+		if canDiscard {
+			discard := ResearchBotAction{Type: ActionTypeDiscard, Target: card.Order}
+			actions = append(actions, researchEncodeAction(discard))
 		}
 	}
-	if game.ClueTokens >= variants[game.Options.VariantName].GetAdjustedClueTokens(1) {
-		for targetIndex, targetPlayer := range game.Players {
-			if targetIndex == game.ActivePlayerIndex || len(targetPlayer.Hand) == 0 {
-				continue
+	if game.ClueTokens < variant.GetAdjustedClueTokens(1) {
+		return actions
+	}
+
+	for seat, teammate := range game.Players {
+		if seat == game.ActivePlayerIndex {
+			continue
+		}
+		// Live ranks start at one, while colors start at zero. Reset these
+		// flags for each seat because identical clues can target different hands.
+		var seenRanks [researchDeckRanks + 1]bool
+		var seenColors [researchDeckColors]bool
+		for _, card := range teammate.Hand {
+			if !seenRanks[card.Rank] {
+				clue := ResearchBotAction{Type: ActionTypeRankClue, Target: seat, Value: card.Rank}
+				actions = append(actions, researchEncodeAction(clue))
+				seenRanks[card.Rank] = true
 			}
-			seenRanks := make(map[int]bool)
-			seenColors := make(map[int]bool)
-			for _, card := range targetPlayer.Hand {
-				if !seenRanks[card.Rank] {
-					actions = append(actions, researchEncodeAction(ResearchBotAction{
-						Type:   ActionTypeRankClue,
-						Target: targetIndex,
-						Value:  card.Rank,
-					}))
-					seenRanks[card.Rank] = true
-				}
-				if !seenColors[card.SuitIndex] {
-					actions = append(actions, researchEncodeAction(ResearchBotAction{
-						Type:   ActionTypeColorClue,
-						Target: targetIndex,
-						Value:  card.SuitIndex,
-					}))
-					seenColors[card.SuitIndex] = true
-				}
+			if !seenColors[card.SuitIndex] {
+				clue := ResearchBotAction{Type: ActionTypeColorClue, Target: seat, Value: card.SuitIndex}
+				actions = append(actions, researchEncodeAction(clue))
+				seenColors[card.SuitIndex] = true
 			}
 		}
 	}

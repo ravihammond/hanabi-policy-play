@@ -35,7 +35,7 @@ def deal():
 def game():
     """Start the known deal with the policy in seat zero."""
     # The policy acts before its teammate.
-    return Table(deal(), 0)
+    return Table(deal(), [1, 0])
 
 
 def apply(table, kind, target, value=0):
@@ -58,9 +58,9 @@ class ObservationTests(unittest.TestCase):
         # Swap an unseen draw with a hidden card before dealing.
         deck = deal()
         deck[0], deck[11] = deck[11], deck[0]
-        a, b = game(), Table(deck, 0)
-        self.assertEqual(a.view({}), b.view({}))
-        view = a.view({})
+        a, b = game(), Table(deck, [1, 0])
+        self.assertEqual(a.view(0, {}), b.view(0, {}))
+        view = a.view(0, {})
         self.assertNotIn("color", view["hands"][0][0])
         self.assertNotIn("rank", view["hands"][0][0])
         self.assertEqual(4, view["hands"][1][0]["color"])
@@ -81,27 +81,27 @@ class ObservationTests(unittest.TestCase):
         self.assertNotIn(3, table.possible[1]["colors"])
         apply(table, 1, 0)
         self.assertEqual(
-            [c["order"] for c in table.view({})["hands"][0]], [1, 2, 3, 4, 10]
+            [c["order"] for c in table.view(0, {})["hands"][0]], [1, 2, 3, 4, 10]
         )
         self.assertEqual(table.clues, 7)
         self.assertEqual(table.discards, [{"order": 0, **card(3, 1)}])
-        self.assertNotIn("rank", table.view({})["hands"][0][-1])
+        self.assertNotIn("rank", table.view(0, {})["hands"][0][-1])
         apply(table, 0, 5)
         self.assertEqual(table.stacks, [0, 0, 0, 0, 1])
-        self.assertEqual(table.view({})["hands"][1][-1]["rank"], 3)
+        self.assertEqual(table.view(0, {})["hands"][1][-1]["rank"], 3)
         apply(table, 0, 2)
         self.assertEqual(table.last_action["action"], 6)
         self.assertEqual(
-            [c["order"] for c in table.view({})["hands"][0]], [1, 3, 4, 10]
+            [c["order"] for c in table.view(0, {})["hands"][0]], [1, 3, 4, 10]
         )
-        self.assertEqual(table.view({})["deck_size"], 0)
+        self.assertEqual(table.view(0, {})["deck_size"], 0)
 
     def test_misplay_and_five(self):
         """A failed play costs a life and a successful five restores a clue."""
         # Put a green five in hand for the second turn.
         deck = deal()
         deck[6] = card(2, 4)
-        table = Table(deck, 0)
+        table = Table(deck, [1, 0])
         table.clues = 7
         apply(table, 0, 0)
         self.assertTrue(table.last_action["failed"])
@@ -121,12 +121,12 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(legal[15], wire(3, 1, 1))
         self.assertEqual(legal[8], wire(0, 3))
         self.assertNotIn(0, legal)
-        self.assertIn(choose(table.view(legal)), legal)
+        self.assertIn(choose(table.view(0, legal)), legal)
         with self.assertRaises(ValueError):
             table.legal(raw[:-1])
         apply(table, 2, 1, 3)
         self.assertEqual(table.legal(raw), {})
-        self.assertIsNone(choose(table.view({})))
+        self.assertIsNone(choose(table.view(0, {})))
         apply(table, 1, 5)
         self.assertEqual(table.last_action["action"], 0)
 
