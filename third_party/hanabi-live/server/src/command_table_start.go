@@ -5,7 +5,7 @@ import (
 )
 
 // tableStart deals the validated layout when both players are present.
-func tableStart(t *Table) {
+func tableStart(t *Table, humanID int) {
 	// The launcher has already resolved the deck and the order of the seats.
 	t.Options.NumPlayers = len(t.Players)
 	g := NewGame(t)
@@ -25,7 +25,8 @@ func tableStart(t *Table) {
 		}
 		gp.InitTime(t.Options)
 		g.Players = append(g.Players, gp)
-		player.Present = false
+		// Only the browser needs a snapshot before it can receive updates.
+		player.Present = player.UserID != humanID
 	}
 	handSize := g.GetHandSize()
 	for _, player := range g.Players {

@@ -703,22 +703,6 @@ func researchEncodeAction(action ResearchBotAction) string {
 	return string(encoded)
 }
 
-// researchIsGuestUser recognizes a browser seat created by the launcher.
-func researchIsGuestUser(userID int) bool {
-	researchSessionsMutex.Lock()
-	defer researchSessionsMutex.Unlock()
-	_, ok := researchGuestUsers[userID]
-	return ok
-}
-
-// researchKeepsTableSeatOnSessionReplacement protects a reserved seat during sign-in.
-func researchKeepsTableSeatOnSessionReplacement(newSession *Session, oldSession *Session) bool {
-	return newSession != nil &&
-		oldSession != nil &&
-		oldSession.FakeUser &&
-		researchIsGuestUser(newSession.UserID)
-}
-
 // researchHandleGuestConnected starts the deal on first join and resumes it on reconnect.
 func researchHandleGuestConnected(s *Session) {
 	researchSessionsMutex.Lock()
@@ -738,7 +722,7 @@ func researchHandleGuestConnected(s *Session) {
 	for _, player := range table.Players {
 		if player.UserID == s.UserID {
 			player.Session = s
-			player.Present = true
+			player.Present = !table.Running
 			break
 		}
 	}
@@ -754,7 +738,7 @@ func researchHandleGuestConnected(s *Session) {
 	table.NotifyPlayerChange()
 	s.NotifySpectators(table)
 	if researchAllSeatsPresent(table) {
-		tableStart(table)
+		tableStart(table, s.UserID)
 		for _, player := range table.Players {
 			if player.Session != nil {
 				player.Session.SetStatus(StatusPlaying)

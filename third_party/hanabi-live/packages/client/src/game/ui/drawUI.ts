@@ -60,7 +60,6 @@ import { initKonvaTooltips } from "./konvaTooltips";
 import * as replay from "./replay";
 import * as stats from "./stats";
 import * as timer from "./timer";
-import { toggleZen } from "./zen";
 
 interface Values {
   x: number;
@@ -548,75 +547,6 @@ function drawBottomLeftButtons() {
   initKonvaTooltips(replayButton, true, false);
   globals.elements.replayButton = replayButton;
 
-  // The restart button (to bring up the restart menu).
-  const restartButton = new Button({
-    x: bottomLeftButtonValues.x * winW,
-    y: bottomLeftButtonValues.y * winH,
-    width: bottomLeftButtonValues.w! * winW,
-    height: bottomLeftButtonValues.h! * winH,
-    text: "Restart",
-    visible: false,
-  });
-  globals.layers.UI.add(restartButton as unknown as Konva.Group);
-  restartButton.on("click tap", () => {
-    if (globals.options.speedrun) {
-      globals.lobby.conn!.send("tableRestart", {
-        tableID: globals.lobby.tableID,
-        hidePregame: true,
-      });
-    } else {
-      globals.elements.restartArea?.visible(true);
-      globals.layers.UI2.batchDraw();
-    }
-  });
-  restartButton.tooltipName = "restart";
-  restartButton.tooltipContent =
-    "Automatically go into a new game with the current members of the shared replay (using the same game settings as this one).";
-  initKonvaTooltips(restartButton, true, false);
-  globals.elements.restartButton = restartButton;
-
-  // The chat button.
-  const chatButton = new Button({
-    x: bottomLeftButtonValues.x * winW,
-    y: (bottomLeftButtonValues.y + bottomLeftButtonValues.h! + 0.01) * winH,
-    width: bottomLeftButtonValues.w! * winW,
-    height: bottomLeftButtonValues.h! * winH,
-    // eslint-disable-next-line complete/require-ascii
-    text: "💬",
-    visible: !globals.state.finished || globals.state.replay.shared !== null,
-  });
-  globals.layers.UI.add(chatButton as unknown as Konva.Group);
-  chatButton.on("click tap", (event: Konva.KonvaEventObject<MouseEvent>) => {
-    if (event.evt.button === 2) {
-      toggleZen();
-    } else {
-      globals.game!.chat.toggle();
-    }
-  });
-  chatButton.tooltipName = "chat";
-  chatButton.tooltipContent = "Toggle the in-game chat.";
-  initKonvaTooltips(chatButton, true, false);
-  globals.elements.chatButton = chatButton;
-
-  // The lobby button (which takes the user back to the lobby).
-  const lobbyButtonValues = {
-    x: bottomLeftButtonValues.x,
-    y: bottomLeftButtonValues.y + 2 * bottomLeftButtonValues.h! + 0.02,
-    h: bottomLeftButtonValues.h,
-  };
-  const lobbyButton = new Button({
-    x: lobbyButtonValues.x * winW,
-    y: lobbyButtonValues.y * winH,
-    width: bottomLeftButtonValues.w! * winW,
-    height: lobbyButtonValues.h! * winH,
-    text: "Lobby",
-  });
-  globals.layers.UI.add(lobbyButton as unknown as Konva.Group);
-  lobbyButton.on("click tap", lobbyButtonClick);
-  lobbyButton.tooltipName = "lobby";
-  lobbyButton.tooltipContent = "Return to the lobby.";
-  initKonvaTooltips(lobbyButton, true, false);
-  globals.elements.lobbyButton = lobbyButton;
 }
 
 function drawDeck() {
@@ -1092,54 +1022,6 @@ function drawScoreArea() {
     // card that misplayed).
     strikeSquare.on("click tap", strikeClick);
     strikeX.on("click tap", strikeClick);
-  }
-
-  // The terminate button (which immediately ends the current game). This is placed on top of the
-  // 3rd strike.
-  if (globals.state.playing) {
-    globals.elements.strikeSquares[2]!.hide();
-    globals.elements.strikeXs[2]!.hide();
-    const questionMarkLabel = globals.elements.questionMarkLabels[2];
-    if (questionMarkLabel !== undefined) {
-      questionMarkLabel.hide();
-    }
-
-    const terminateButton = new Button(
-      {
-        x: (0.01 + 0.04 * 2) * winW,
-        y: 0.115 * winH,
-        width: 0.03 * winW,
-        height: 0.053 * winH,
-        visible: globals.state.playing,
-      },
-      [globals.imageLoader!.get("skull")],
-    );
-    globals.elements.scoreArea.add(terminateButton as unknown as Konva.Group);
-    terminateButton.on(
-      "click tap",
-      (event: Konva.KonvaEventObject<MouseEvent>) => {
-        if (event.evt.button === 0) {
-          // Left click.
-          globals.lobby.conn!.send("tableVoteForTermination", {
-            tableID: globals.lobby.tableID,
-          });
-        } else if (event.evt.button === 2) {
-          // Right click.
-          globals.lobby.conn!.send("tableTerminate", {
-            tableID: globals.lobby.tableID,
-          });
-        }
-      },
-    );
-    terminateButton.tooltipName = "kill";
-    let terminateContent =
-      "<strong>Left click</strong> to cast a vote to terminate the game (click again to cancel the vote).<br />";
-    terminateContent += "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;";
-    terminateContent +=
-      "<strong>Right click</strong> to terminate immediately.";
-    terminateButton.tooltipContent = terminateContent;
-    initKonvaTooltips(terminateButton, true, false);
-    globals.elements.terminateButton = terminateButton;
   }
 }
 

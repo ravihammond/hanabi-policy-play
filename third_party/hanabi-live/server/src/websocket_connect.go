@@ -44,10 +44,7 @@ func websocketConnect(ms *melody.Session) {
 			previous.Error("This game was opened in another tab.")
 			_ = previous.ms.Close()
 		}
-		websocketDisconnectRemoveFromMap(previous)
-		if !researchKeepsTableSeatOnSessionReplacement(s, previous) {
-			websocketDisconnectRemoveFromGames(ctx, previous)
-		}
+		detachPlayer(ctx, previous)
 	}
 
 	// Send the browser its settings first. The existing seat handler starts

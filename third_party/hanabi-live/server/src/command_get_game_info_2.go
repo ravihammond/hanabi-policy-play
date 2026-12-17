@@ -67,6 +67,12 @@ func getGameInfo2(s *Session, t *Table, playerIndex int, spectatorIndex int) {
 		List:    scrubbedActions,
 	})
 
+	// The table lock keeps a fast policy from slipping a move between the
+	// initial history and the first individual action on this socket.
+	if !t.Replay && playerIndex >= 0 {
+		t.Players[playerIndex].Present = true
+	}
+
 	// Send them the full list of all the cards in the deck if the game is already over
 	if t.Replay {
 		s.NotifyCardIdentities(t)

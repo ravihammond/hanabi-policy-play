@@ -93,3 +93,27 @@ func TestPlaySocketRejectsUnknownGuest(t *testing.T) {
 		}
 	}
 }
+
+// TestOpeningMoveDelivery covers the gap between sending history and receiving loaded.
+func TestOpeningMoveDelivery(t *testing.T) {
+	researchTestInit(t)
+	router := researchTestRouter()
+	created := createTestGame(t, router, researchSingleGamePayload())
+	human := connectTestHuman(t, router, created)
+	table, _ := tables.Get(created.TableID, true)
+
+	// The policy never sends a browser acknowledgement. The human needs the
+	// opening history before accepting individual moves, including on rejoin.
+	for _, attempt := range []string{"join", "rejoin"} {
+		if attempt == "rejoin" {
+			researchHandleGuestConnected(human)
+		}
+		if !table.Players[0].Present || table.Players[1].Present {
+			t.Errorf("%s should start with only the policy ready", attempt)
+		}
+		commandGetGameInfo2(NewSessionContext(human), human, &CommandData{TableID: table.ID})
+		if !table.Players[1].Present {
+			t.Errorf("%s can lose the next policy move while waiting for loaded", attempt)
+		}
+	}
+}
